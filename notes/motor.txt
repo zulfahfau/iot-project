@@ -1,0 +1,222 @@
+#include <WiFi.h>
+#include <WebServer.h>
+
+// ================= KONFIGURASI WiFi =================
+const char* ssid     = "ESP32-CAR";
+const char* password = "12345678";
+
+WebServer server(80);
+
+// ================= PIN MOTOR =================
+const int L1 = 26;
+const int L2 = 27;
+const int R1 = 14;
+const int R2 = 12;
+
+// ================= FUNGSI MOTOR =================
+void forward() {
+  digitalWrite(L1, HIGH); digitalWrite(L2, LOW);
+  digitalWrite(R1, HIGH); digitalWrite(R2, LOW);
+}
+void backward() {
+  digitalWrite(L1, LOW);  digitalWrite(L2, HIGH);
+  digitalWrite(R1, LOW);  digitalWrite(R2, HIGH);
+}
+void left() {
+  digitalWrite(L1, LOW);  digitalWrite(L2, HIGH);
+  digitalWrite(R1, HIGH); digitalWrite(R2, LOW);
+}
+void right() {
+  digitalWrite(L1, HIGH); digitalWrite(L2, LOW);
+  digitalWrite(R1, LOW);  digitalWrite(R2, HIGH);
+}
+void stopMotor() {
+  digitalWrite(L1, LOW); digitalWrite(L2, LOW);
+  digitalWrite(R1, LOW); digitalWrite(R2, LOW);
+}
+
+// ================= HALAMAN WEB =================
+const String page = R"rawliteral(
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>ESP32 RC CAR</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #0d0d0d;
+      color: white;
+      font-family: 'Arial', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    h2 {
+      font-size: 24px;
+      letter-spacing: 3px;
+      margin-bottom: 10px;
+      color: #00d4ff;
+      text-transform: uppercase;
+    }
+
+    #status {
+      font-size: 14px;
+      color: #888;
+      margin-bottom: 30px;
+      letter-spacing: 1px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 100px);
+      grid-template-rows: repeat(3, 100px);
+      gap: 10px;
+    }
+
+    .btn {
+      width: 100px;
+      height: 100px;
+      border-radius: 16px;
+      border: none;
+      font-size: 32px;
+      background: #1a1a2e;
+      color: white;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid #0f3460;
+      transition: background 0.1s, transform 0.1s;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+
+    .btn:active, .btn.pressed {
+      background: #00d4ff;
+      color: #0d0d0d;
+      border-color: #00d4ff;
+      transform: scale(0.93);
+    }
+
+    .btn.stop {
+      background: #1a0a0a;
+      border-color: #e94560;
+      font-size: 18px;
+      font-weight: bold;
+      color: #e94560;
+    }
+
+    .btn.stop:active, .btn.stop.pressed {
+      background: #e94560;
+      color: white;
+    }
+
+    .empty { background: transparent; border: none; pointer-events: none; }
+
+    .badge {
+      margin-top: 30px;
+      font-size: 11px;
+      color: #333;
+      letter-spacing: 2px;
+    }
+  </style>
+</head>
+<body>
+  <h2>🚗 ESP32 RC CAR</h2>
+  <div id="status">READY</div>
+
+  <div class="grid">
+    <!-- Row 1 -->
+    <div class="empty"></div>
+    <button class="btn" id="btn-forward"    ontouchstart="send('forward')"  ontouchend="send('stop')" onmousedown="send('forward')"  onmouseup="send('stop')">⬆</button>
+    <div class="empty"></div>
+
+    <!-- Row 2 -->
+    <button class="btn" id="btn-left"       ontouchstart="send('left')"     ontouchend="send('stop')" onmousedown="send('left')"     onmouseup="send('stop')">⬅</button>
+    <button class="btn stop" id="btn-stop"  ontouchstart="send('stop')"     ontouchend="send('stop')" onmousedown="send('stop')"     onmouseup="send('stop')">STOP</button>
+    <button class="btn" id="btn-right"      ontouchstart="send('right')"    ontouchend="send('stop')" onmousedown="send('right')"    onmouseup="send('stop')">➡</button>
+
+    <!-- Row 3 -->
+    <div class="empty"></div>
+    <button class="btn" id="btn-backward"   ontouchstart="send('backward')" ontouchend="send('stop')" onmousedown="send('backward')" onmouseup="send('stop')">⬇</button>
+    <div class="empty"></div>
+  </div>
+
+  <div class="badge">ESP32 · WebServer · WiFi AP</div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const labels = {
+      forward: '▲ MAJU', backward: '▼ MUNDUR',
+      left: '◀ KIRI', right: '▶ KANAN', stop: '■ BERHENTI'
+    };
+
+    let current = null;
+
+    function send(cmd) {
+      if (cmd === current) return;
+      current = cmd;
+
+      statusEl.textContent = labels[cmd] || cmd.toUpperCase();
+      statusEl.style.color = cmd === 'stop' ? '#888' : '#00d4ff';
+
+      fetch('/' + cmd).catch(() => {
+        statusEl.textContent = '⚠ KONEKSI GAGAL';
+        statusEl.style.color = '#e94560';
+      });
+    }
+
+    // Prevent context menu on long press
+    document.addEventListener('contextmenu', e => e.preventDefault());
+
+    // Safety: stop if touch leaves button
+    document.addEventListener('touchend',   () => send('stop'));
+    document.addEventListener('touchcancel',() => send('stop'));
+    document.addEventListener('mouseup',    () => send('stop'));
+  </script>
+</body>
+</html>
+)rawliteral";
+
+// ================= HANDLER ROUTE =================
+void handleRoot()     { server.send(200, "text/html", page); }
+void handleForward()  { forward();   server.send(200, "text/plain", "ok"); }
+void handleBackward() { backward();  server.send(200, "text/plain", "ok"); }
+void handleLeft()     { left();      server.send(200, "text/plain", "ok"); }
+void handleRight()    { right();     server.send(200, "text/plain", "ok"); }
+void handleStop()     { stopMotor(); server.send(200, "text/plain", "ok"); }
+
+// ================= SETUP =================
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(L1, OUTPUT); pinMode(L2, OUTPUT);
+  pinMode(R1, OUTPUT); pinMode(R2, OUTPUT);
+  stopMotor();
+
+  WiFi.softAP(ssid, password);
+  Serial.print("AP IP: ");
+  Serial.println(WiFi.softAPIP());
+
+  server.on("/",         handleRoot);
+  server.on("/forward",  handleForward);
+  server.on("/backward", handleBackward);
+  server.on("/left",     handleLeft);
+  server.on("/right",    handleRight);
+  server.on("/stop",     handleStop);
+
+  server.begin();
+  Serial.println("Server started!");
+}
+
+// ================= LOOP =================
+void loop() {
+  server.handleClient();
+}

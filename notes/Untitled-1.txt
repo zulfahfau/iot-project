@@ -1,0 +1,146 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#include <Wire.h>
+#include "time.h"
+#include "DFRobot_ENS160.h"
+#include "DFRobot_AHT20.h"
+
+// ================= WIFI =================
+#define WIFI_SSID "BRODBAKEHOUSE LT 1"
+#define WIFI_PASSWORD "Arham033"
+
+// ================= FIREBASE =================
+#define FIREBASE_URL "https://greenhouse-iot-master-default-rtdb.firebaseio.com"
+
+// ================= SENSOR =================
+DFRobot_ENS160_I2C ens160(&Wire, 0x53);
+DFRobot_AHT20 aht20(Wire);
+
+// PIR & IR
+#define PIR_PIN 18
+#define IR_PIN  19
+
+// ================= STATUS =================
+bool aht_ok = false;
+bool ens_ok = false;
+
+// ================= SETUP =================
+void setup() {
+  Serial.begin(115200);
+  delay(1500);
+
+  Wire.begin(21, 22);
+
+  // 🔥 FIX PIN MODE
+  pinMode(PIR_PIN, INPUT_PULLDOWN);
+  pinMode(IR_PIN, INPUT_PULLUP);
+
+  // ===== WIFI =====
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.print("Connecting WiFi");
+
+  while (WiFi.status() != WL_CONNECTED) {
+    Serial.print(".");
+    delay(500);
+  }
+
+  Serial.println("\nWiFi Connected!");
+  Serial.println(WiFi.localIP());
+
+  // ===== NTP =====
+  configTime(7 * 3600, 0, "time.google.com", "pool.ntp.org");
+  delay(3000);
+
+  // ===== AHT20 =====
+  if (aht20.begin() == 0) {
+    aht_ok = true;
+  }
+
+  // ===== ENS160 =====
+  if (NO_ERR == ens160.begin()) {
+    ens_ok = true;
+    ens160.setPWRMode(ENS160_STANDARD_MODE);
+  }
+
+  Serial.println("System Ready...");
+  delay(10000); // 🔥 PIR warm-up
+}
+
+// ================= LOOP =================
+void loop() {
+
+  float temp = 0, hum = 0;
+  int AQI = 0, TVOC = 0, eCO2 = 0;
+
+  // ===== AHT20 =====
+  if (aht_ok && aht20.startMeasurementReady()) {
+    temp = aht20.getTemperature_C();
+    hum  = aht20.getHumidity_RH();
+
+    if (ens_ok) {
+      ens160.setTempAndHum(temp, hum);
+    }
+  }
+
+  // ===== ENS160 =====
+  if (ens_ok) {
+    AQI  = ens160.getAQI();
+    TVOC = ens160.getTVOC();
+    eCO2 = ens160.getECO2();
+  }
+
+  // ===== PIR & IR =====
+  int pirState = digitalRead(PIR_PIN);
+  int irState  = digitalRead(IR_PIN);
+
+  // 🔥 FIX LOGIC IR (kebalik)
+  int irDetected = (irState == LOW) ? 1 : 0;
+
+  Serial.println("====== DATA ======");
+  Serial.printf("Temp: %.2f | Hum: %.2f\n", temp, hum);
+  Serial.printf("AQI: %d | TVOC: %d | eCO2: %d\n", AQI, TVOC, eCO2);
+  Serial.printf("PIR: %d | IR: %d\n", pirState, irDetected);
+
+  // ===== FIREBASE =====
+  if (WiFi.status() == WL_CONNECTED) {
+
+    time_t now;
+    time(&now);
+
+    String url = String(FIREBASE_URL) + "/sensor_data.json";
+
+    String jsonData = "{";
+    jsonData += "\"time\":" + String(now) + ",";
+    jsonData += "\"temperature\":" + String(temp) + ",";
+    jsonData += "\"humidity\":" + String(hum) + ",";
+    jsonData += "\"AQI\":" + String(AQI) + ",";
+    jsonData += "\"TVOC\":" + String(TVOC) + ",";
+    jsonData += "\"eCO2\":" + String(eCO2) + ",";
+    jsonData += "\"pir\":" + String(pirState) + ",";
+    jsonData += "\"ir\":" + String(irDetected);
+    jsonData += "}";
+
+    WiFiClientSecure client;
+    client.setInsecure();
+
+    HTTPClient http;
+    http.begin(client, url);
+    http.addHeader("Content-Type", "application/json");
+
+    int code = http.POST(jsonData);
+
+    Serial.print("HTTP Code: ");
+    Serial.println(code);
+
+    if (code == 200) {
+      Serial.println("Firebase OK");
+    } else {
+      Serial.println("Firebase FAILED");
+    }
+
+    http.end();
+  }
+
+  delay(5000);
+}
